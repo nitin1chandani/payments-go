@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,19 +11,37 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/joho/godotenv"
+	"github.com/nitin1chandani/payments/internal/platform/config"
+	"github.com/nitin1chandani/payments/internal/platform/httpx"
+	"github.com/nitin1chandani/payments/internal/platform/logging"
 	"github.com/nitin1chandani/payments/internal/platform/postgres"
 )
 
-func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+// version is stamped at build time: go build -ldflags "-X main.version=v1.2.3"
+var version = "dev"
 
-	dsn := os.Getenv("WALLET_DATABASE_URL")
-	if dsn == "" {
-		// local development default
-		dsn = "postgres://postgres:postgres@localhost:5432/wallet?sslmode=disable"
+func main() {
+	godotenv.Load()
+	cfg, err := loadConfig(config.NewEnv(os.LookupEnv))
+	if err != nil {
+		// there is no logger yet: its settings are part of configuration
+		fmt.Fprintln(os.Stderr, "wallet: ", err)
+		os.Exit(2)
 	}
 
-	pool, err := postgres.NewPool(context.Background(), dsn)
+	logger := logging.NewLogger(os.Stdout, logging.Options{
+		Service: "wallet-service",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+
+	//this line customizing the default logger
+	slog.SetDefault(logger)
+
+	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+	pool, err := postgres.NewPool(context.Background(), cfg.DatabaseURL, int32(cfg.DBMaxConns))
 	if err != nil {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
@@ -33,29 +52,33 @@ func main() {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("health check", "remote", r.RemoteAddr)
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"ok"}` + "\n"))
+		httpx.WriteJson(w, r, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 
-		w.Header().Set("Content-Type", "application/json")
 		if err := pool.Ping(ctx); err != nil {
-			logger.Warn("not ready: database unreachable", "err", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"service":"unavailable"}` + "\n"))
+			logger.WarnContext(ctx, "not ready: database unreachable", "err", err)
+			httpx.WriteJson(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}
-		w.Write([]byte(`{"service":"ready"}`))
+		httpx.WriteJson(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
+	mux.HandleFunc("/", httpx.NotFound)
+
 	srv := &http.Server{
-		Addr:              ":8080",
-		Handler:           mux,
+		Addr: cfg.HTTPAddr,
+		Handler: httpx.Chain(
+			mux,
+			httpx.RequestID,
+			httpx.AccessLog(logger),
+			httpx.Recover(logger),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn), // this logger will be used by internal if there is connection or file system issue
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -70,11 +93,11 @@ func main() {
 	}()
 
 	<-ctx.Done()
-
+	logger.Info("shutting down gracefully")
 	// close the server
 
 	// waiting for graceful shutdown
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
 	// inside shutdown we have ctx.done it blocks there, after timeout code will be continued

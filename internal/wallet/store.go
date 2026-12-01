@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nitin1chandani/payments/internal/platform/apperr"
 	"github.com/nitin1chandani/payments/internal/wallet/walletdb"
 )
 
@@ -32,7 +33,7 @@ const (
 )
 
 // ErrAccountNotFound is returned when account does not exist
-var ErrAccountNotFound = errors.New("wallet: account not found")
+var ErrAccountNotFound = fmt.Errorf("accout %w", apperr.ErrNotFound)
 
 // Store is the wallet's data access layer, often called as repository.
 // It wraps the sqlc queries, and owns database connections
