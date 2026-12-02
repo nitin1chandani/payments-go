@@ -71,6 +71,9 @@ func main() {
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
+		// we wrapped mux with Recover then Recover with AccessLog then Accesslog with RequestID
+		// RequestID(AccessLog(Recover(mux)))
+		// RequestID -> AccessLog -> Recover -> mux -> handler
 		Handler: httpx.Chain(
 			mux,
 			httpx.RequestID,

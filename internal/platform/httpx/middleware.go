@@ -8,9 +8,11 @@ import (
 	"time"
 )
 
+// Middleware is a custom type which we will be using in this app
+// this takes handler and returns handler
 type Middleware func(http.Handler) http.Handler
 
-// Chain wraps h in mw. The first middleware is the outermost: it sees
+// Chain wraps handler/router in middleware. The first middleware is the outermost: it sees
 // the request first, and the response last
 func Chain(h http.Handler, mw ...Middleware) http.Handler {
 	for _, m := range slices.Backward(mw) {

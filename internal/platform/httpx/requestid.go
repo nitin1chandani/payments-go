@@ -1,5 +1,10 @@
 package httpx
 
+// In this file we have
+// 1. RequestID function which is use to add and generate X-Request-ID.
+// 2. RequestIDFrom this function is use to fetch the X-Request-ID in later flow of api.
+// 3. validRequestID this function is used by RequestID - if client alrdy sends X-Request-ID.
+
 import (
 	"context"
 	"crypto/rand"
